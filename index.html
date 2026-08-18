@@ -457,7 +457,35 @@ function App() {
   const svgRef = useRef(null);
   const labelOffsets = React.useMemo(() => computeLabelOffsets(CITIES, 122, 110, 800, PINNED_OFFSETS), []);
 
-  const fetchAll = useCallback(async () => {
+  function haversineKm(lat1, lon1, lat2, lon2) {
+  const R = 6371;
+  const dLat = ((lat2 - lat1) * Math.PI) / 180;
+  const dLon = ((lon2 - lon1) * Math.PI) / 180;
+  const a = Math.sin(dLat / 2) ** 2 + Math.cos((lat1 * Math.PI) / 180) * Math.cos((lat2 * Math.PI) / 180) * Math.sin(dLon / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(a));
+}
+// Free alternative to paid AI inference: a lone "probable" reading (rain/fog/dust, opacity<1)
+// gets promoted to full confidence if a NEARBY city (within ~250km) shows any active weather
+// signal at all that same day. A real weather system rarely affects just one isolated point —
+// this is the same spatial reasoning a human forecaster uses when reading a map, applied with
+// simple geometry instead of a model call, and it costs nothing per request.
+const COHERENCE_RADIUS_KM = 250;
+function applySpatialCoherence(results) {
+  ["today", "tomorrow"].forEach((dayKey) => {
+    const rows = CITIES.map((c) => ({ c, d: results[c.name] && results[c.name][dayKey] }));
+    rows.forEach(({ c, d }) => {
+      if (!d || !d.category || d.opacity == null || d.opacity >= 1) return; // only "probable" entries
+      const corroborated = rows.some(({ c: c2, d: d2 }) => {
+        if (c2.name === c.name || !d2 || !d2.category) return false;
+        return haversineKm(c.lat, c.lon, c2.lat, c2.lon) <= COHERENCE_RADIUS_KM;
+      });
+      if (corroborated) d.opacity = 1;
+    });
+  });
+  return results;
+}
+
+const fetchAll = useCallback(async () => {
     if (!proxyUrl) { setStatus("needs-proxy"); return; }
     setStatus("loading");
     setErrorCount(0);
@@ -473,6 +501,7 @@ function App() {
         } catch (e) { fails += 1; }
       })
     );
+    applySpatialCoherence(results);
     setWeather(results);
     setErrorCount(fails);
     setStatus(fails === CITIES.length ? "error" : "ready");
