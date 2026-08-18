@@ -129,6 +129,18 @@ function CloudLightning({ size, fill, color, sw }) {
     </g>
   );
 }
+// Sand/dust storm — MET Norway has no symbol for this at all (a real Algerian weather
+// phenomenon), so this is a custom icon rendered when OpenWeatherMap flags a dust/sand code.
+function CloudDust({ size, sw }) {
+  return (
+    <g transform={`scale(${size / 24})`}>
+      <circle cx="12" cy="11" r="8.5" fill="url(#gradDust)" stroke="#8a5a1c" strokeWidth={sw * 0.6} opacity="0.9" />
+      {[7.5, 12, 16.5].map((x, i) => (
+        <path key={i} d={`M${x - 3},${17 + i % 2} q3,-2.6 6,0`} stroke="#6e4413" strokeWidth={sw} strokeLinecap="round" fill="none" opacity="0.85" />
+      ))}
+    </g>
+  );
+}
 
 
 /* ---------- Precomputed geography (equirectangular projection, 1080×1350 canvas — 4:5, ideal for Facebook mobile) ---------- */
@@ -236,30 +248,33 @@ const SYMBOL_MAP = {
   snowshowers: "زخات ثلجية", rain: "أمطار", lightrain: "أمطار خفيفة", heavyrain: "أمطار غزيرة",
   rainandthunder: "أمطار رعدية", sleet: "مطر وثلج", snow: "ثلوج", fog: "ضباب",
 };
-function iconFor(symbolCode, size) {
+function iconFor(symbolCode, size, opacity) {
   const night = symbolCode ? symbolCode.includes("_night") : false;
   const base = symbolCode ? symbolCode.replace(/_(day|night|polartwilight)/g, "") : "cloudy";
   const sw = 1.8;
+  const op = opacity == null ? 1 : opacity;
+  let el;
   if (base === "clearsky")
-    return night ? <Moon size={size} fill="url(#gradMoon)" color="#3a4f78" sw={sw} />
+    el = night ? <Moon size={size} fill="url(#gradMoon)" color="#3a4f78" sw={sw} />
                  : <Sun size={size} fill="url(#gradSun)" color="#a8660f" sw={sw} />;
-  if (base === "fair" || base === "partlycloudy")
-    return night ? <CloudMoon size={size} fill="url(#gradCloudNight)" color="#3a4f78" sw={sw} />
+  else if (base === "fair" || base === "partlycloudy")
+    el = night ? <CloudMoon size={size} fill="url(#gradCloudNight)" color="#3a4f78" sw={sw} />
                  : <CloudSun size={size} fill="url(#gradCloud)" color="#8a97ad" sw={sw} />;
-  if (base === "cloudy") return <Cloud size={size} fill="url(#gradGrey)" color="#5c6a82" sw={sw} />;
-  if (base === "fog") return <CloudFog size={size} fill="url(#gradGrey)" color="#6c7994" sw={sw} />;
+  else if (base === "cloudy") el = <Cloud size={size} fill="url(#gradGrey)" color="#5c6a82" sw={sw} />;
+  else if (base === "fog") el = <CloudFog size={size} fill="url(#gradGrey)" color="#6c7994" sw={sw} />;
   // any symbol_code containing "thunder" gets the lightning icon (covers all MET Norway
   // variants: rainandthunder, heavyrainandthunder, lightrainandthunder, rainshowersandthunder,
   // heavyrainshowersandthunder, lightrainshowersandthunder, sleetandthunder, snowandthunder, etc.)
-  if (base.includes("thunder"))
-    return <CloudLightning size={size} fill="url(#gradStorm)" color="#2a2f3a" sw={sw} />;
-  if (["rainshowers", "rain", "lightrain", "heavyrain"].includes(base))
-    return <CloudRain size={size} fill="url(#gradRain)" color="#1e4a72" sw={sw} />;
-  if (base.includes("sleet"))
-    return <CloudDrizzle size={size} fill="url(#gradRain)" color="#1e4a72" sw={sw} />;
-  if (base.includes("snow"))
-    return <CloudSnow size={size} fill="url(#gradSnow)" color="#5c8ab0" sw={sw} />;
-  return <Cloud size={size} fill="url(#gradGrey)" color="#5c6a82" sw={sw} />;
+  else if (base.includes("thunder"))
+    el = <CloudLightning size={size} fill="url(#gradStorm)" color="#2a2f3a" sw={sw} />;
+  else if (["rainshowers", "rain", "lightrain", "heavyrain"].includes(base))
+    el = <CloudRain size={size} fill="url(#gradRain)" color="#1e4a72" sw={sw} />;
+  else if (base.includes("sleet"))
+    el = <CloudDrizzle size={size} fill="url(#gradRain)" color="#1e4a72" sw={sw} />;
+  else if (base.includes("snow"))
+    el = <CloudSnow size={size} fill="url(#gradSnow)" color="#5c8ab0" sw={sw} />;
+  else el = <Cloud size={size} fill="url(#gradGrey)" color="#5c6a82" sw={sw} />;
+  return op < 1 ? <g opacity={op}>{el}</g> : el;
 }
 
 function apparentTemp(t, rh, ws) {
@@ -289,7 +304,7 @@ function weatherSeverity(symbol) {
   return 1;
 }
 
-function summarize(timeseries, owmThunder) {
+function summarize(timeseries, owmDaily) {
   const now = new Date();
   const todayStr = now.toISOString().slice(0, 10);
   const tomorrowStr = new Date(now.getTime() + 86400000).toISOString().slice(0, 10);
@@ -302,7 +317,7 @@ function summarize(timeseries, owmThunder) {
     if (temp === undefined) return;
     const rh = details.relative_humidity;
     const ws = details.wind_speed;
-    if (!byDate[date]) byDate[date] = { entries: [], noon: null, any: null, notable: null, notableSeverity: -1 };
+    if (!byDate[date]) byDate[date] = { entries: [], noon: null, any: null, notable: null, notableSeverity: -1, opacity: 1, category: null };
     byDate[date].entries.push({ t: temp, rh, ws });
     const summary1 = entry.data && entry.data.next_1_hours && entry.data.next_1_hours.summary;
     const summary6 = entry.data && entry.data.next_6_hours && entry.data.next_6_hours.summary;
@@ -323,25 +338,50 @@ function summarize(timeseries, owmThunder) {
       }
     }
   });
-  // MET Norway's "probability_of_thunder" field only exists for the Nordic/Arctic region —
-  // it's absent for Algeria's data entirely (a coverage limit, not a bug). OpenWeatherMap's
-  // globally-consistent weather condition codes (id 2xx = thunderstorm) fill that gap, passed
-  // in here per-date from the Worker. If OWM confirms a storm for a day and MET's own symbol
-  // didn't already flag one, we synthesize the equivalent lightning icon.
+  // Confirmed-vs-probable layer, all driven by OpenWeatherMap where MET Norway can't help:
+  // - thunder: MET's own tag already covers Nordic-quality confirmation; OWM's global condition
+  //   codes (2xx) fill in confirmed storms MET stays silent on for Algeria.
+  // - dust/sand: MET Norway has no concept of this at all — a real, frequent Algerian hazard —
+  //   so it comes entirely from OWM's codes (751 sand, 761 dust, 731 dust whirls).
+  // - rain "probable": MET's own precipitation_amount/symbol already means "confirmed"; when MET
+  //   shows nothing but OWM's "pop" (probability of precipitation) is meaningfully elevated, we
+  //   show a muted rain icon rather than staying silent.
+  // - fog "probable": very high relative humidity (>=92%) without MET's own fog tag.
+  // "Confirmed" renders at full opacity; "probable" renders muted (opacity 0.55) — same icon
+  // shape, so it reads at a glance without needing a legend.
   Object.keys(byDate).forEach((date) => {
-    if (!owmThunder || !owmThunder[date]) return;
     const v = byDate[date];
-    const OWM_THUNDER_SEVERITY = 98; // below an explicit MET thunder symbol_code (100), above everything else
-    if (v.notableSeverity >= OWM_THUNDER_SEVERITY) return; // already has an equal-or-stronger signal
-    const base = (v.noon || v.any || "").replace(/_(day|night|polartwilight)/g, "");
-    let synthesized;
-    if (/rain|sleet|snow/.test(base) && !base.includes("thunder")) {
-      synthesized = base + "andthunder";
-    } else {
-      synthesized = "rainshowersandthunder"; // no precip type known — reasonable default for a confirmed storm
+    const owm = owmDaily && owmDaily[date];
+
+    // 1) Confirmed thunder from OWM (severity just under an explicit MET thunder symbol_code)
+    if (owm && owm.thunder && v.notableSeverity < 98) {
+      const base = (v.noon || v.any || "").replace(/_(day|night|polartwilight)/g, "");
+      let synthesized;
+      if (/rain|sleet|snow/.test(base) && !base.includes("thunder")) synthesized = base + "andthunder";
+      else synthesized = "rainshowersandthunder";
+      v.notableSeverity = 98; v.notable = synthesized; v.opacity = 1; v.category = "thunder";
     }
-    v.notableSeverity = OWM_THUNDER_SEVERITY;
-    v.notable = synthesized;
+
+    // 2) Dust/sand — confirmed if it shows up in 2+ of the day's ~8 forecast slots, probable if just 1
+    if (owm) {
+      const dustSlots = owm.dustSlots || 0;
+      if (dustSlots >= 2 && v.notableSeverity < 93) {
+        v.notableSeverity = 93; v.notable = "DUST"; v.opacity = 1; v.category = "dust";
+      } else if (dustSlots === 1 && v.notableSeverity < 47) {
+        v.notableSeverity = 47; v.notable = "DUST"; v.opacity = 0.55; v.category = "dust";
+      }
+    }
+
+    // 3) Rain "probable" — only relevant if MET hasn't already confirmed rain/snow/sleet (sev>=50)
+    if (owm && owm.maxPop >= 0.3 && v.notableSeverity < 50 && 46 > v.notableSeverity) {
+      v.notableSeverity = 46; v.notable = "rainshowers_day"; v.opacity = 0.55; v.category = "rain";
+    }
+
+    // 4) Fog "probable" — sustained high humidity without MET's own fog tag (sev>=40 already covers that)
+    const highRh = v.entries.some((e) => e.rh != null && e.rh >= 92);
+    if (highRh && v.notableSeverity < 40 && 38 > v.notableSeverity) {
+      v.notableSeverity = 38; v.notable = "fog"; v.opacity = 0.55; v.category = "fog";
+    }
   });
   const pick = (d) => {
     const v = byDate[d];
@@ -349,10 +389,17 @@ function summarize(timeseries, owmThunder) {
     const temps = v.entries.map((e) => e.t);
     const maxEntry = v.entries.reduce((a, b) => (b.t > a.t ? b : a));
     const minEntry = v.entries.reduce((a, b) => (b.t < a.t ? b : a));
+    const max = Math.max(...temps);
+    let heatLevel = null;
+    if (max >= 43) heatLevel = "severe";
+    else if (max >= 38) heatLevel = "moderate";
     return {
-      max: Math.max(...temps),
+      max,
       min: Math.min(...temps),
       symbol: v.notable || v.noon || v.any,
+      opacity: v.opacity == null ? 1 : v.opacity,
+      category: v.category,
+      heatLevel,
       feelsMax: apparentTemp(maxEntry.t, maxEntry.rh, maxEntry.ws),
       feelsMin: apparentTemp(minEntry.t, minEntry.rh, minEntry.ws),
     };
@@ -422,7 +469,7 @@ function App() {
           const res = await fetch(`${proxyUrl}?lat=${c.lat.toFixed(4)}&lon=${c.lon.toFixed(4)}`);
           if (!res.ok) throw new Error("bad status");
           const json = await res.json();
-          results[c.name] = summarize(json && json.properties && json.properties.timeseries, json && json.owmThunder);
+          results[c.name] = summarize(json && json.properties && json.properties.timeseries, json && json.owmDaily);
         } catch (e) { fails += 1; }
       })
     );
@@ -546,6 +593,7 @@ function App() {
               <radialGradient id="gradRain" cx="35%" cy="25%" r="80%"><stop offset="0%" stopColor="#a7c4de" /><stop offset="100%" stopColor="#3c5876" /></radialGradient>
               <radialGradient id="gradStorm" cx="35%" cy="25%" r="80%"><stop offset="0%" stopColor="#6b7594" /><stop offset="100%" stopColor="#262a3a" /></radialGradient>
               <radialGradient id="gradSnow" cx="35%" cy="25%" r="80%"><stop offset="0%" stopColor="#ffffff" /><stop offset="100%" stopColor="#c3e1f7" /></radialGradient>
+              <radialGradient id="gradDust" cx="35%" cy="25%" r="80%"><stop offset="0%" stopColor="#e8c98a" /><stop offset="100%" stopColor="#b98a3f" /></radialGradient>
               <pattern id="terrain" width="14" height="14" patternUnits="userSpaceOnUse" patternTransform="rotate(35)">
                 <line x1="0" y1="0" x2="0" y2="14" stroke={isNight ? "#7ea0d8" : "#7a5c2e"} strokeWidth="1" opacity="0.10" />
               </pattern>
@@ -579,7 +627,17 @@ function App() {
                       </>
                     )}
                     <g transform={`translate(${off.dx},${off.dy})`}>
-                      {tab === 0 && (<g filter="url(#badgeShadow)" transform="translate(-43,-43)">{iconFor(dayData && dayData.symbol, 86)}</g>)}
+                      {tab === 0 && (
+                        <g filter="url(#badgeShadow)" transform="translate(-43,-43)">
+                          {dayData && dayData.category === "dust"
+                            ? <g opacity={dayData.opacity == null ? 1 : dayData.opacity}><CloudDust size={86} sw={1.8} /></g>
+                            : iconFor(dayData && dayData.symbol, 86, dayData && dayData.opacity)}
+                        </g>
+                      )}
+                      {tab === 0 && dayData && dayData.heatLevel && (
+                        <circle cx="34" cy="-34" r="9" fill={dayData.heatLevel === "severe" ? "#c92e2e" : "#e08a2e"}
+                          stroke="#fff8ea" strokeWidth="2" filter="url(#badgeShadow)" />
+                      )}
                       {tab === 1 && (
                         <text textAnchor="middle" dy="16" fontSize="56" fontWeight="900" fill={tempColor(dayData && dayData.max, false)} fontFamily="Tajawal"
                           style={{ paintOrder: "stroke", stroke: "#fffdf6", strokeWidth: 8, strokeLinejoin: "round" }} filter="url(#badgeShadow)">
